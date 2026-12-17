@@ -76,3 +76,13 @@ it('continua nas folhas seguintes as informações complementares longas, sem co
         }
     }
 });
+
+it('imprime as informações do fisco no quadro reservado ao fisco, separadas das complementares', function () {
+    $xml = str_replace('<infCpl>', '<infAdFisco>DIFERIMENTO PARCIAL CONFORME REGULAMENTO</infAdFisco><infCpl>', xmlDeExemplo());
+    $nota = (new LeitorXml)->ler($xml);
+    $folha = leiaute()->folhas($nota, imagensVazias())[0];
+
+    expect($nota['reservadoAoFisco'])->toBe('DIFERIMENTO PARCIAL CONFORME REGULAMENTO')
+        ->and($nota['informacoesComplementares'])->not->toContain('DIFERIMENTO')
+        ->and(textoDaFolha($folha))->toContain('DIFERIMENTO PARCIAL CONFORME REGULAMENTO');
+});

@@ -55,6 +55,7 @@ final class Danfe
         $nota = $this->nota;
         $folhas = (new Leiaute(new Medidor($dompdf->getFontMetrics())))->folhas($nota, [
             'codigoBarras' => $this->png('C128C', $nota['chave'], -3, -60),
+            'codigoContingencia' => $nota['chaveContingencia'] === null ? null : $this->png('C128C', $nota['chaveContingencia'], -3, -60),
             'qrCode' => $nota['qrCode'] === null ? null : $this->png('QRCODE,M', $nota['qrCode'], -6, -6),
             'logo' => $this->logo,
         ]);

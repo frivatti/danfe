@@ -89,12 +89,15 @@ body {
 
 .marca {
     position: absolute;
-    top: 130mm;
-    left: 15mm;
-    width: 180mm;
-    font-size: 48pt;
+    left: 7.5mm;
+    width: 195mm;
+    font-size: 28pt;
     font-weight: bold;
-    color: #d0d0d0;
+    color: #cfcfcf;
     text-align: center;
-    transform: rotate(-35deg);
+    white-space: nowrap;
+}
+
+.marca-detalhe {
+    font-size: 14pt;
 }

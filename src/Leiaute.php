@@ -44,7 +44,7 @@ final class Leiaute
 
     /**
      * @param  array<string, mixed>  $nota  saída do LeitorXml
-     * @param  array{codigoBarras: string, qrCode: ?string, logo: ?string}  $imagens  data URIs
+     * @param  array{codigoBarras: string, codigoContingencia: ?string, qrCode: ?string, logo: ?string}  $imagens  data URIs
      * @return list<list<array<string, mixed>>>
      */
     public function folhas(array $nota, array $imagens): array
@@ -85,8 +85,8 @@ final class Leiaute
             $this->completarGrade($folha, $y, $limiteDosItens);
             $this->posicionar($folha, $this->dadosAdicionaisDaFolha($dadosAdicionais, $indice), self::FUNDO - $dadosAdicionais['altura']);
 
-            if ($nota['homologacao']) {
-                $folha[] = ['tipo' => 'marca', 'texto' => 'SEM VALOR FISCAL'];
+            if ($nota['situacao']['marcas'] !== []) {
+                $folha[] = ['tipo' => 'marca', 'linhas' => [...$nota['situacao']['marcas'], 'SEM VALOR FISCAL'], 'detalhe' => $nota['situacao']['detalhe']];
             }
 
             $folhas[] = $folha;
@@ -152,7 +152,7 @@ final class Leiaute
     /**
      * @param  list<array<string, mixed>>  $folha
      * @param  array<string, mixed>  $nota
-     * @param  array{codigoBarras: string, qrCode: ?string, logo: ?string}  $imagens
+     * @param  array{codigoBarras: string, codigoContingencia: ?string, qrCode: ?string, logo: ?string}  $imagens
      */
     private function blocosDaPrimeiraFolha(array &$folha, array $nota, array $imagens, string $numeroFolha): float
     {
@@ -209,7 +209,7 @@ final class Leiaute
      * Emitente, DANFE e chave, mais natureza, inscrições e regime. Repete em todas as folhas.
      *
      * @param  list<array<string, mixed>>  $folha
-     * @param  array{codigoBarras: string, qrCode: ?string, logo: ?string}  $imagens
+     * @param  array{codigoBarras: string, codigoContingencia: ?string, qrCode: ?string, logo: ?string}  $imagens
      */
     private function cabecalho(array &$folha, array $nota, array $imagens, float $y, string $numeroFolha): float
     {
@@ -259,18 +259,24 @@ final class Leiaute
         $folha[] = ['tipo' => 'imagem', 'x' => $xChave + 8, 'y' => $y + 0.6, 'w' => $larguraChave - 16, 'h' => 7.2, 'src' => $imagens['codigoBarras']];
         $folha[] = $this->caixa($xChave, $y + 8.4, $larguraChave, 8.5, 'CHAVE DE ACESSO', $nota['chaveFormatada'], 'C', 'destaque');
         $folha[] = $this->retangulo($xChave, $y + 16.9, $larguraChave, $altura - 16.9);
-        $consulta = [
-            ['Consulte a autenticidade no portal nacional da NF-e ', 'rotulo'],
-            ['www.nfe.fazenda.gov.br/portal', 'link'],
-            [' ou no site da SEFAZ autorizadora', 'rotulo'],
-        ];
-        $tamanhoConsulta = $this->caber(implode('', array_column($consulta, 0)), $larguraChave, 5.3);
-        $folha[] = $this->texto($xChave, $y + 18.6, $larguraChave, [$consulta], $tamanhoConsulta, 2.4);
+        if ($imagens['codigoContingencia'] !== null) {
+            $folha[] = ['tipo' => 'imagem', 'x' => $xChave + 8, 'y' => $y + 17.5, 'w' => $larguraChave - 16, 'h' => $altura - 18.1, 'src' => $imagens['codigoContingencia']];
+        } else {
+            $consulta = [
+                ['Consulte a autenticidade no portal nacional da NF-e ', 'rotulo'],
+                ['www.nfe.fazenda.gov.br/portal', 'link'],
+                [' ou no site da SEFAZ autorizadora', 'rotulo'],
+            ];
+            $tamanhoConsulta = $this->caber(implode('', array_column($consulta, 0)), $larguraChave, 5.3);
+            $folha[] = $this->texto($xChave, $y + 18.6, $larguraChave, [$consulta], $tamanhoConsulta, 2.4);
+        }
 
         $y += $altura;
         $this->linhaDeCaixas($folha, $y, self::LINHA_CABECALHO, [
             [$larguraEmitente + $larguraDanfe, 'NATUREZA DA OPERAÇÃO', $nota['naturezaOperacao']],
-            [$larguraChave, 'PROTOCOLO DE AUTORIZAÇÃO DE USO', $nota['protocolo'], 'R'],
+            $nota['chaveContingencia'] === null
+                ? [$larguraChave, 'PROTOCOLO DE AUTORIZAÇÃO DE USO', $nota['protocolo'], 'R']
+                : [$larguraChave, 'DADOS DA NF-E', Formata::chave($nota['chaveContingencia']), 'R'],
         ], 'cabecalho');
         $y += self::LINHA_CABECALHO;
         $this->linhaDeCaixas($folha, $y, self::LINHA_CABECALHO, [
@@ -602,27 +608,32 @@ final class Leiaute
         $larguraInformacoes = round($larguraBloco * 0.57, 1);
         $texto = $nota['informacoesComplementares'];
 
+        if ($nota['contingencia'] !== '') {
+            $texto = trim($nota['contingencia'].' '.$texto);
+        }
+
         if ($nota['homologacao']) {
             $texto = trim('NF-E EMITIDA EM AMBIENTE DE HOMOLOGAÇÃO - SEM VALOR FISCAL. '.$texto);
         }
 
-        $linhas = $this->medidor->quebrar($texto, $larguraInformacoes - 2 * self::RECUO, 6);
-        $trechos = array_chunk($linhas, self::MAXIMO_LINHAS_DADOS) ?: [[]];
-        $alturaCorpo = max(27.0, 3.2 + count($trechos[0]) * 2.5 + 1);
-        $quadro = fn (array $linhasDoTrecho, string $rotulo): array => $this->quadroDeDadosAdicionais(
-            $linhasDoTrecho, $rotulo, $larguraBloco, $larguraInformacoes, $alturaCorpo, $qrCode,
+        $trechos = array_chunk($this->medidor->quebrar($texto, $larguraInformacoes - 2 * self::RECUO, 6), self::MAXIMO_LINHAS_DADOS);
+        $trechosDoFisco = array_chunk($this->medidor->quebrar($nota['reservadoAoFisco'], $larguraBloco - $larguraInformacoes - 2 * self::RECUO, 6), self::MAXIMO_LINHAS_DADOS);
+        $quantidade = max(1, count($trechos), count($trechosDoFisco));
+        $alturaCorpo = max(27.0, 3.2 + max(count($trechos[0] ?? []), count($trechosDoFisco[0] ?? [])) * 2.5 + 1);
+        $quadro = fn (array $linhas, array $linhasDoFisco, bool $continuacao): array => $this->quadroDeDadosAdicionais(
+            $linhas, $linhasDoFisco, $continuacao, $larguraBloco, $larguraInformacoes, $alturaCorpo, $qrCode,
         );
 
         $elementos = [];
 
-        foreach ($trechos as $indice => $trecho) {
-            $elementos[] = $quadro($trecho, $indice === 0 ? 'INFORMAÇÕES COMPLEMENTARES' : 'INFORMAÇÕES COMPLEMENTARES (CONTINUAÇÃO)');
+        for ($indice = 0; $indice < $quantidade; $indice++) {
+            $elementos[] = $quadro($trechos[$indice] ?? [], $trechosDoFisco[$indice] ?? [], $indice > 0);
         }
 
         return [
             'altura' => 5.0 + $alturaCorpo,
             'trechos' => $elementos,
-            'vazio' => $quadro([], 'INFORMAÇÕES COMPLEMENTARES'),
+            'vazio' => $quadro([], [], false),
         ];
     }
 
@@ -641,18 +652,22 @@ final class Leiaute
 
     /**
      * @param  list<string>  $linhas
+     * @param  list<string>  $linhasDoFisco
      * @return list<array<string, mixed>> com y relativo
      */
-    private function quadroDeDadosAdicionais(array $linhas, string $rotulo, float $larguraBloco, float $larguraInformacoes, float $alturaCorpo, ?string $qrCode): array
+    private function quadroDeDadosAdicionais(array $linhas, array $linhasDoFisco, bool $continuacao, float $larguraBloco, float $larguraInformacoes, float $alturaCorpo, ?string $qrCode): array
     {
+        $sufixo = $continuacao ? ' (CONTINUAÇÃO)' : '';
+
         $elementos = [];
         $elementos[] = $this->retangulo(self::ESQUERDA, 0, $larguraBloco, 5.0, true);
         $elementos[] = $this->texto(self::ESQUERDA, 1.2, $larguraBloco, [[['DADOS ADICIONAIS', 'negrito']]], 7.5, 3);
         $elementos[] = $this->retangulo(self::ESQUERDA, 5.0, $larguraInformacoes, $alturaCorpo);
-        $elementos[] = $this->texto(self::ESQUERDA, 5.5, $larguraInformacoes, [[[$rotulo, 'rotulo']]], 5, 2.2);
+        $elementos[] = $this->texto(self::ESQUERDA, 5.5, $larguraInformacoes, [[['INFORMAÇÕES COMPLEMENTARES'.$sufixo, 'rotulo']]], 5, 2.2);
         $elementos[] = $this->texto(self::ESQUERDA, 7.9, $larguraInformacoes, $this->linhas($linhas, ''), 6, 2.5);
         $elementos[] = $this->retangulo(self::ESQUERDA + $larguraInformacoes, 5.0, $larguraBloco - $larguraInformacoes, $alturaCorpo);
-        $elementos[] = $this->texto(self::ESQUERDA + $larguraInformacoes, 5.5, $larguraBloco - $larguraInformacoes, [[['RESERVADO AO FISCO', 'rotulo']]], 5, 2.2);
+        $elementos[] = $this->texto(self::ESQUERDA + $larguraInformacoes, 5.5, $larguraBloco - $larguraInformacoes, [[['RESERVADO AO FISCO'.$sufixo, 'rotulo']]], 5, 2.2);
+        $elementos[] = $this->texto(self::ESQUERDA + $larguraInformacoes, 7.9, $larguraBloco - $larguraInformacoes, $this->linhas($linhasDoFisco, ''), 6, 2.5);
 
         if ($qrCode !== null) {
             $larguraQr = 40.0;

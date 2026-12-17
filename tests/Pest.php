@@ -29,10 +29,10 @@ function leiaute(): Leiaute
     return new Leiaute(new Medidor((new Dompdf)->getFontMetrics()));
 }
 
-/** @return array{codigoBarras: string, qrCode: ?string, logo: ?string} */
+/** @return array{codigoBarras: string, codigoContingencia: ?string, qrCode: ?string, logo: ?string} */
 function imagensVazias(): array
 {
-    return ['codigoBarras' => 'data:image/png;base64,', 'qrCode' => null, 'logo' => null];
+    return ['codigoBarras' => 'data:image/png;base64,', 'codigoContingencia' => null, 'qrCode' => null, 'logo' => null];
 }
 
 /**
@@ -47,6 +47,12 @@ function textoDaFolha(array $folha): string
     foreach ($folha as $elemento) {
         if ($elemento['tipo'] === 'caixa') {
             $textos[] = $elemento['rotulo'].' '.$elemento['valor'];
+        }
+
+        if ($elemento['tipo'] === 'marca') {
+            array_push($textos, ...$elemento['linhas'], ...[$elemento['detalhe']]);
+
+            continue;
         }
 
         foreach ($elemento['linhas'] ?? [] as $linha) {

@@ -35,7 +35,9 @@ $recuo = 0.8;
 <?php elseif ($elemento['tipo'] === 'corte'): ?>
     <div class="corte" style="top: <?= $mm($elemento['y']) ?>;"></div>
 <?php elseif ($elemento['tipo'] === 'marca'): ?>
-    <div class="marca"><?= $e($elemento['texto']) ?></div>
+<?php foreach ([...$elemento['linhas'], ...($elemento['detalhe'] === '' ? [] : [$elemento['detalhe']])] as $ordem => $linhaDaMarca): ?>
+    <div class="marca<?= $ordem >= count($elemento['linhas']) ? ' marca-detalhe' : '' ?>" style="top: <?= $mm(115 + $ordem * 17) ?>;"><?= $e($linhaDaMarca) ?></div>
+<?php endforeach ?>
 <?php endif ?>
 <?php endforeach ?>
 </div>

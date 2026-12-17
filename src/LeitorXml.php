@@ -19,6 +19,21 @@ final class LeitorXml
         '4' => '4 - SIMPLES NACIONAL - MICROEMPREENDEDOR INDIVIDUAL',
     ];
 
+    private const SITUACOES_DENEGADA = ['110', '205', '301', '302', '303'];
+
+    private const SITUACOES_CANCELADA = ['101', '135', '151', '155'];
+
+    private const EVENTO_CANCELAMENTO = '110111';
+
+    private const CONTINGENCIAS = [
+        '2' => 'CONTINGÊNCIA FS',
+        '3' => 'CONTINGÊNCIA SCAN',
+        '4' => 'CONTINGÊNCIA EPEC',
+        '5' => 'CONTINGÊNCIA FS-DA',
+        '6' => 'CONTINGÊNCIA SVC-AN',
+        '7' => 'CONTINGÊNCIA SVC-RS',
+    ];
+
     private const MODALIDADES_FRETE = [
         '0' => '0 - Remetente',
         '1' => '1 - Destinatário',
@@ -64,6 +79,9 @@ final class LeitorXml
             'tipoOperacao' => $this->valor($identificacao, 'tpNF') ?? '',
             'naturezaOperacao' => $this->valor($identificacao, 'natOp') ?? '',
             'homologacao' => $this->valor($identificacao, 'tpAmb') === '2',
+            'situacao' => $this->situacao($documento, $identificacao, $protocolo),
+            'contingencia' => $this->contingencia($identificacao),
+            'chaveContingencia' => $this->chaveContingencia($nota, $identificacao, $emitente),
             'protocolo' => $this->protocolo($protocolo),
             'emitente' => $this->emitente($emitente),
             'destinatario' => $this->destinatario($this->primeiro($nota, 'dest'), $identificacao),
@@ -72,9 +90,128 @@ final class LeitorXml
             'issqn' => $this->issqn($nota, $emitente),
             'transporte' => $this->transporte($this->primeiro($nota, 'transp')),
             'itens' => $this->itens($nota),
-            'informacoesComplementares' => $this->informacoesComplementares($nota),
+            'informacoesComplementares' => $this->valor($this->primeiro($nota, 'infAdic'), 'infCpl') ?? '',
+            'reservadoAoFisco' => $this->valor($this->primeiro($nota, 'infAdic'), 'infAdFisco') ?? '',
             'qrCode' => $this->valor($this->primeiro($documento, 'infNFeSupl'), 'qrCode'),
         ];
+    }
+
+    /**
+     * Situações em que o DANFE não vale como documento fiscal, com o motivo impresso em destaque.
+     * Na contingência em formulário de segurança (FS-DA) a nota é impressa antes da autorização.
+     *
+     * @return array{marcas: list<string>, detalhe: string}
+     */
+    private function situacao(DOMDocument $documento, ?DOMElement $identificacao, ?DOMElement $protocolo): array
+    {
+        $marcas = [];
+        $detalhe = '';
+        $emissao = $this->valor($identificacao, 'tpEmis');
+        $situacao = $this->valor($protocolo, 'cStat');
+
+        if ($this->valor($identificacao, 'tpAmb') === '2') {
+            $marcas[] = 'NF-E EMITIDA EM HOMOLOGAÇÃO';
+        }
+
+        if ($protocolo === null && ! in_array($emissao, ['2', '5'], true)) {
+            $marcas[] = 'NF-E NÃO PROTOCOLADA';
+        } elseif (in_array($situacao, self::SITUACOES_DENEGADA, true)) {
+            $marcas[] = 'NF-E DENEGADA';
+            $detalhe = $this->valor($protocolo, 'xMotivo') ?? '';
+        } elseif (in_array($situacao, self::SITUACOES_CANCELADA, true)) {
+            $marcas[] = 'NF-E CANCELADA';
+        } else {
+            $cancelamento = $this->cancelamento($documento);
+
+            if ($cancelamento !== null) {
+                $marcas[] = 'NF-E CANCELADA';
+                $detalhe = $cancelamento;
+            }
+        }
+
+        return ['marcas' => $marcas, 'detalhe' => $detalhe];
+    }
+
+    /** Evento de cancelamento homologado que veio junto do XML: devolve "data hora - protocolo". */
+    private function cancelamento(DOMDocument $documento): ?string
+    {
+        foreach ($documento->getElementsByTagName('retEvento') as $retorno) {
+            $evento = $this->primeiro($retorno, 'infEvento');
+
+            if ($this->valor($evento, 'tpEvento') === self::EVENTO_CANCELAMENTO
+                && in_array($this->valor($evento, 'cStat'), self::SITUACOES_CANCELADA, true)) {
+                $registro = $this->valor($evento, 'dhRegEvento');
+
+                return trim(Formata::data($registro).' '.Formata::hora($registro).' - '.($this->valor($evento, 'nProt') ?? ''));
+            }
+        }
+
+        return null;
+    }
+
+    /** Texto que vai nos dados adicionais quando a nota foi emitida em contingência. */
+    private function contingencia(?DOMElement $identificacao): string
+    {
+        $tipo = self::CONTINGENCIAS[$this->valor($identificacao, 'tpEmis') ?? ''] ?? null;
+
+        if ($tipo === null) {
+            return '';
+        }
+
+        $entrada = $this->valor($identificacao, 'dhCont');
+        $partes = [$tipo];
+
+        if ($entrada !== null) {
+            $partes[] = 'Entrada em contingência: '.Formata::data($entrada).' '.Formata::hora($entrada);
+        }
+
+        if ($this->valor($identificacao, 'xJust') !== null) {
+            $partes[] = 'Justificativa: '.$this->valor($identificacao, 'xJust');
+        }
+
+        return implode(' - ', $partes).'.';
+    }
+
+    /**
+     * Na contingência em formulário de segurança (FS e FS-DA) o DANFE traz um segundo código de barras,
+     * com UF, tipo de emissão, CNPJ, valor da nota, destaque de ICMS, dia da emissão e dígito (36 posições).
+     */
+    private function chaveContingencia(DOMElement $nota, ?DOMElement $identificacao, ?DOMElement $emitente): ?string
+    {
+        $emissao = $this->valor($identificacao, 'tpEmis');
+
+        if (! in_array($emissao, ['2', '5'], true)) {
+            return null;
+        }
+
+        $totais = $this->primeiro($nota, 'ICMSTot');
+        $documento = $this->valor($emitente, 'CNPJ') ?? $this->valor($emitente, 'CPF') ?? '';
+        $emissaoEm = $this->valor($identificacao, 'dhEmi') ?? '';
+
+        $chave = str_pad($this->valor($identificacao, 'cUF') ?? '', 2, '0', STR_PAD_LEFT)
+            .$emissao
+            .str_pad($documento, 14, '0', STR_PAD_LEFT)
+            .str_pad((string) round((float) ($this->valor($totais, 'vNF') ?? '0') * 100), 14, '0', STR_PAD_LEFT)
+            .((float) ($this->valor($totais, 'vICMS') ?? '0') > 0 ? '1' : '2')
+            .((float) ($this->valor($totais, 'vST') ?? '0') > 0 ? '1' : '2')
+            .substr($emissaoEm, 8, 2);
+
+        return $chave.$this->digitoModulo11($chave);
+    }
+
+    private function digitoModulo11(string $numero): string
+    {
+        $soma = 0;
+        $peso = 2;
+
+        for ($posicao = strlen($numero) - 1; $posicao >= 0; $posicao--) {
+            $soma += (int) $numero[$posicao] * $peso;
+            $peso = $peso === 9 ? 2 : $peso + 1;
+        }
+
+        $resto = $soma % 11;
+
+        return (string) ($resto < 2 ? 0 : 11 - $resto);
     }
 
     private function protocolo(?DOMElement $protocolo): string
@@ -365,16 +502,6 @@ final class LeitorXml
         }
 
         return false;
-    }
-
-    private function informacoesComplementares(DOMElement $nota): string
-    {
-        $adicionais = $this->primeiro($nota, 'infAdic');
-
-        return implode(' ', array_filter([
-            $this->valor($adicionais, 'infAdFisco'),
-            $this->valor($adicionais, 'infCpl'),
-        ]));
     }
 
     private function soma(?string $acumulado, ?string $valor): ?string

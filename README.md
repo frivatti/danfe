@@ -52,7 +52,7 @@ O construtor lança `InvalidArgumentException` quando o conteúdo não é um XML
 | ISSQN | Só quando a nota tem serviço |
 | Transportador / volumes | |
 | Itens | CST, CFOP, `[NCM] [cClassTrib]` e as bases, alíquotas e valores de ICMS, IBS UF, IBS Mun, CBS, IS e IPI |
-| Dados adicionais | No pé de todas as folhas, com o QR Code quando o XML traz |
+| Dados adicionais | No pé de todas as folhas: informações complementares (`infCpl`), reservado ao fisco (`infAdFisco`) e o QR Code quando o XML traz |
 
 ### Regras de impressão
 
@@ -62,7 +62,11 @@ O construtor lança `InvalidArgumentException` quando o conteúdo não é um XML
   fica com base e alíquota **em branco**, em vez de um zero que contradiz o valor.
 - **Informações complementares longas** continuam nas folhas seguintes, com o rótulo `(CONTINUAÇÃO)`;
   se o texto for maior que os itens, são acrescentadas folhas.
-- **Homologação** (`tpAmb = 2`) recebe a marca d'água `SEM VALOR FISCAL`.
+- **Nota sem valor fiscal** recebe marca d'água com o motivo e `SEM VALOR FISCAL`: homologação (`tpAmb = 2`),
+  sem protocolo de autorização, denegada (com o motivo da SEFAZ) e cancelada (pelo `cStat` ou pelo evento de
+  cancelamento que vier junto no XML).
+- **Contingência** (`tpEmis` 2 a 7): o tipo, a entrada em contingência e a justificativa vão nos dados adicionais.
+  Em FS e FS-DA sai também o segundo código de barras ("DADOS DA NF-E") e a falta de protocolo não é marcada.
 - **Quadros facultativos** da NT (duplicatas, ISSQN, FCP/DIFAL, monofasia, QR Code) só aparecem quando o XML tem os dados.
 
 ## Como funciona
