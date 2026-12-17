@@ -15,7 +15,7 @@ it('cabe numa folha só a nota com poucos itens', function () {
         ->and(textoDaFolha($folhas[0]))->toContain('DADOS ADICIONAIS');
 });
 
-it('distribui muitos itens em várias folhas, sem perder nenhum', function () {
+it('distribui muitos itens em várias folhas, sem perder nenhum e com os dados adicionais em todas', function () {
     $folhas = leiaute()->folhas((new LeitorXml)->ler(xmlComItens(60)), imagensVazias());
     $total = count($folhas);
     $itensImpressos = 0;
@@ -24,7 +24,8 @@ it('distribui muitos itens em várias folhas, sem perder nenhum', function () {
         $texto = textoDaFolha($folha);
         $itensImpressos += substr_count($texto, '4520 - CARNE RESFRIADA');
 
-        expect($texto)->toContain('FOLHA '.($indice + 1).'/'.$total);
+        expect($texto)->toContain('FOLHA '.($indice + 1).'/'.$total)
+            ->and($texto)->toContain('DADOS ADICIONAIS');
     }
 
     expect($total)->toBeGreaterThan(1)

@@ -54,12 +54,13 @@ it('usa a alíquota efetiva quando o grupo gRed é informado', function () {
         ->and($itens[1]['aliquotas'][1][0])->toBe(['IBS UF', '0,04%']);
 });
 
-it('deixa vazio no item o tributo que o XML não traz', function () {
+it('mostra zero no item o tributo que o XML não traz', function () {
     $item = (new LeitorXml)->ler(xmlDeExemplo())['itens'][0];
 
-    expect($item['bases'][2])->toBe(['IS', ''])
-        ->and($item['bases'][3])->toBe(['IPI', ''])
-        ->and($item['valores'][1][1])->toBe(['IPI', '']);
+    expect($item['bases'][2])->toBe(['IS', '0,00'])
+        ->and($item['bases'][3])->toBe(['IPI', '0,00'])
+        ->and($item['aliquotas'][1][1])->toBe(['IPI', '0,00%'])
+        ->and($item['valores'][1][1])->toBe(['IPI', '0,00']);
 });
 
 it('recusa o que não é NF-e modelo 55', function (string $xml) {

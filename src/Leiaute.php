@@ -48,7 +48,7 @@ final class Leiaute
     {
         $itens = array_map(fn (array $item): array => $this->item($item), $nota['itens']);
         $dadosAdicionais = $this->dadosAdicionais($nota, $imagens['qrCode']);
-        $limitePrimeira = self::FUNDO - $dadosAdicionais['altura'] - self::ESPACO;
+        $limiteDosItens = self::FUNDO - $dadosAdicionais['altura'] - self::ESPACO;
 
         $rascunho = [];
         $inicioPrimeira = $this->blocosDaPrimeiraFolha($rascunho, $nota, $imagens, '1/1');
@@ -57,8 +57,8 @@ final class Leiaute
 
         $distribuicao = $this->distribuir(
             array_column($itens, 'altura'),
-            $limitePrimeira - $inicioPrimeira,
-            self::FUNDO - $inicioSeguintes,
+            $limiteDosItens - $inicioPrimeira,
+            $limiteDosItens - $inicioSeguintes,
         );
         $total = count($distribuicao);
 
@@ -78,11 +78,8 @@ final class Leiaute
                 $y = $this->posicionar($folha, $itens[$indiceItem]['elementos'], $y);
             }
 
-            $this->completarGrade($folha, $y, $indice === 0 ? $limitePrimeira : self::FUNDO);
-
-            if ($indice === 0) {
-                $this->posicionar($folha, $dadosAdicionais['elementos'], self::FUNDO - $dadosAdicionais['altura']);
-            }
+            $this->completarGrade($folha, $y, $limiteDosItens);
+            $this->posicionar($folha, $dadosAdicionais['elementos'], self::FUNDO - $dadosAdicionais['altura']);
 
             if ($nota['homologacao']) {
                 $folha[] = ['tipo' => 'marca', 'texto' => 'SEM VALOR FISCAL'];

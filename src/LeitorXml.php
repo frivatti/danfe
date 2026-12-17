@@ -306,20 +306,20 @@ final class LeitorXml
                 'valorUnitario' => Formata::numeroFlexivel($this->valor($produto, 'vUnCom'), 2, 4),
                 'valorTotal' => Formata::numero($this->valor($produto, 'vProd')),
                 'bases' => [
-                    ['ICMS', Formata::numero($this->valor($icms, 'vBC'))],
-                    ['IBS / CBS', Formata::numero($this->valor($ibsCbs, 'vBC'))],
-                    ['IS', Formata::numero($this->valor($impostoSeletivo, 'vBCIS'))],
-                    ['IPI', Formata::numero($this->valor($ipi, 'vBC'))],
+                    ['ICMS', Formata::numero($this->valorOuZero($icms, 'vBC'))],
+                    ['IBS / CBS', Formata::numero($this->valorOuZero($ibsCbs, 'vBC'))],
+                    ['IS', Formata::numero($this->valorOuZero($impostoSeletivo, 'vBCIS'))],
+                    ['IPI', Formata::numero($this->valorOuZero($ipi, 'vBC'))],
                 ],
                 'aliquotas' => [
-                    [['ICMS', Formata::percentual($this->valor($icms, 'pICMS'))], ['CBS', $this->aliquota($cbs, 'pCBS')]],
-                    [['IBS UF', $this->aliquota($ibsUf, 'pIBSUF')], ['IPI', Formata::percentual($this->valor($ipi, 'pIPI'))]],
-                    [['IBS MUN', $this->aliquota($ibsMunicipio, 'pIBSMun')], ['IS', Formata::percentual($this->valor($impostoSeletivo, 'pIS'))]],
+                    [['ICMS', Formata::percentual($this->valorOuZero($icms, 'pICMS'))], ['CBS', $this->aliquota($cbs, 'pCBS')]],
+                    [['IBS UF', $this->aliquota($ibsUf, 'pIBSUF')], ['IPI', Formata::percentual($this->valorOuZero($ipi, 'pIPI'))]],
+                    [['IBS MUN', $this->aliquota($ibsMunicipio, 'pIBSMun')], ['IS', Formata::percentual($this->valorOuZero($impostoSeletivo, 'pIS'))]],
                 ],
                 'valores' => [
-                    [['ICMS', Formata::numero($this->valor($icms, 'vICMS'))], ['CBS', Formata::numero($this->valor($cbs, 'vCBS'))]],
-                    [['IBS UF', Formata::numero($this->valor($ibsUf, 'vIBSUF'))], ['IPI', Formata::numero($this->valor($ipi, 'vIPI'))]],
-                    [['IBS MUN', Formata::numero($this->valor($ibsMunicipio, 'vIBSMun'))], ['IS', Formata::numero($this->valor($impostoSeletivo, 'vIS'))]],
+                    [['ICMS', Formata::numero($this->valorOuZero($icms, 'vICMS'))], ['CBS', Formata::numero($this->valorOuZero($cbs, 'vCBS'))]],
+                    [['IBS UF', Formata::numero($this->valorOuZero($ibsUf, 'vIBSUF'))], ['IPI', Formata::numero($this->valorOuZero($ipi, 'vIPI'))]],
+                    [['IBS MUN', Formata::numero($this->valorOuZero($ibsMunicipio, 'vIBSMun'))], ['IS', Formata::numero($this->valorOuZero($impostoSeletivo, 'vIS'))]],
                 ],
             ];
         }
@@ -333,8 +333,14 @@ final class LeitorXml
         $reducao = $this->primeiro($grupo, 'gRed');
 
         return Formata::percentual($reducao === null
-            ? $this->valor($grupo, $tagVigente)
-            : $this->valor($reducao, 'pAliqEfet'));
+            ? $this->valorOuZero($grupo, $tagVigente)
+            : $this->valorOuZero($reducao, 'pAliqEfet'));
+    }
+
+    /** Tributo ausente no item sai como zero na grade, para a linha não ficar em branco. */
+    private function valorOuZero(?DOMElement $no, string $tag): string
+    {
+        return $this->valor($no, $tag) ?? '0';
     }
 
     private function informacoesComplementares(DOMElement $nota): string
