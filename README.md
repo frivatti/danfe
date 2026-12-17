@@ -12,24 +12,8 @@ $pdf = (new \Frivatti\Danfe\Danfe($xml))->render();
 
 ## Instalação
 
-O pacote não está no Packagist: aponte o Composer para o repositório.
-
-```json
-{
-    "repositories": {
-        "frivatti-danfe": {
-            "type": "vcs",
-            "url": "https://github.com/frivatti/danfe"
-        }
-    },
-    "require": {
-        "frivatti/danfe": "^1.1"
-    }
-}
-```
-
 ```bash
-composer update frivatti/danfe
+composer require frivatti/danfe
 ```
 
 **Requisitos:** PHP 8.2+, extensões `dom` e `gd`.
