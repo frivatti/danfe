@@ -293,6 +293,10 @@ final class LeitorXml
             $ibsUf = $this->primeiro($ibsCbs, 'gIBSUF');
             $ibsMunicipio = $this->primeiro($ibsCbs, 'gIBSMun');
             $cbs = $this->primeiro($ibsCbs, 'gCBS');
+            $icmsMonofasico = $this->temAlgum($icms, ['vICMSMono', 'vICMSMonoRet', 'vICMSMonoOp']);
+            $ipiPorUnidade = $this->temAlgum($ipi, ['qUnid']);
+            $isEspecifico = $this->temAlgum($impostoSeletivo, ['pISEspec']);
+            $ibsCbsMonofasico = $this->temAlgum($this->primeiro($imposto, 'IBSCBS'), ['gIBSCBSMono']);
 
             $itens[] = [
                 'descricao' => implode(' - ', array_filter([$this->valor($produto, 'cProd'), $this->valor($produto, 'xProd')])),
@@ -306,20 +310,20 @@ final class LeitorXml
                 'valorUnitario' => Formata::numeroFlexivel($this->valor($produto, 'vUnCom'), 2, 4),
                 'valorTotal' => Formata::numero($this->valor($produto, 'vProd')),
                 'bases' => [
-                    ['ICMS', Formata::numero($this->valorOuZero($icms, 'vBC'))],
-                    ['IBS / CBS', Formata::numero($this->valorOuZero($ibsCbs, 'vBC'))],
-                    ['IS', Formata::numero($this->valorOuZero($impostoSeletivo, 'vBCIS'))],
-                    ['IPI', Formata::numero($this->valorOuZero($ipi, 'vBC'))],
+                    ['ICMS', Formata::numero($this->tributo($icms, 'vBC', $icmsMonofasico))],
+                    ['IBS / CBS', Formata::numero($this->tributo($ibsCbs, 'vBC', $ibsCbsMonofasico))],
+                    ['IS', Formata::numero($this->tributo($impostoSeletivo, 'vBCIS', $isEspecifico))],
+                    ['IPI', Formata::numero($this->tributo($ipi, 'vBC', $ipiPorUnidade))],
                 ],
                 'aliquotas' => [
-                    [['ICMS', Formata::percentual($this->valorOuZero($icms, 'pICMS'))], ['CBS', $this->aliquota($cbs, 'pCBS')]],
-                    [['IBS UF', $this->aliquota($ibsUf, 'pIBSUF')], ['IPI', Formata::percentual($this->valorOuZero($ipi, 'pIPI'))]],
-                    [['IBS MUN', $this->aliquota($ibsMunicipio, 'pIBSMun')], ['IS', Formata::percentual($this->valorOuZero($impostoSeletivo, 'pIS'))]],
+                    [['ICMS', Formata::percentual($this->tributo($icms, 'pICMS', $icmsMonofasico))], ['CBS', $this->aliquota($cbs, 'pCBS', $ibsCbsMonofasico)]],
+                    [['IBS UF', $this->aliquota($ibsUf, 'pIBSUF', $ibsCbsMonofasico)], ['IPI', Formata::percentual($this->tributo($ipi, 'pIPI', $ipiPorUnidade))]],
+                    [['IBS MUN', $this->aliquota($ibsMunicipio, 'pIBSMun', $ibsCbsMonofasico)], ['IS', Formata::percentual($this->tributo($impostoSeletivo, 'pIS', $isEspecifico))]],
                 ],
                 'valores' => [
-                    [['ICMS', Formata::numero($this->valorOuZero($icms, 'vICMS'))], ['CBS', Formata::numero($this->valorOuZero($cbs, 'vCBS'))]],
-                    [['IBS UF', Formata::numero($this->valorOuZero($ibsUf, 'vIBSUF'))], ['IPI', Formata::numero($this->valorOuZero($ipi, 'vIPI'))]],
-                    [['IBS MUN', Formata::numero($this->valorOuZero($ibsMunicipio, 'vIBSMun'))], ['IS', Formata::numero($this->valorOuZero($impostoSeletivo, 'vIS'))]],
+                    [['ICMS', Formata::numero($this->tributo($icms, 'vICMS', $icmsMonofasico))], ['CBS', Formata::numero($this->tributo($cbs, 'vCBS', $ibsCbsMonofasico))]],
+                    [['IBS UF', Formata::numero($this->tributo($ibsUf, 'vIBSUF', $ibsCbsMonofasico))], ['IPI', Formata::numero($this->valor($ipi, 'vIPI') ?? '0')]],
+                    [['IBS MUN', Formata::numero($this->tributo($ibsMunicipio, 'vIBSMun', $ibsCbsMonofasico))], ['IS', Formata::numero($this->valor($impostoSeletivo, 'vIS') ?? '0')]],
                 ],
             ];
         }
@@ -328,19 +332,39 @@ final class LeitorXml
     }
 
     /** Com gRed (redução ou compra governamental), o DANFE imprime a alíquota efetiva (NT 2026.010, item 4.3). */
-    private function aliquota(?DOMElement $grupo, string $tagVigente): string
+    private function aliquota(?DOMElement $grupo, string $tagVigente, bool $outroMetodo): string
     {
         $reducao = $this->primeiro($grupo, 'gRed');
 
         return Formata::percentual($reducao === null
-            ? $this->valorOuZero($grupo, $tagVigente)
-            : $this->valorOuZero($reducao, 'pAliqEfet'));
+            ? $this->tributo($grupo, $tagVigente, $outroMetodo)
+            : $this->tributo($reducao, 'pAliqEfet', $outroMetodo));
     }
 
-    /** Tributo ausente no item sai como zero na grade, para a linha não ficar em branco. */
-    private function valorOuZero(?DOMElement $no, string $tag): string
+    /**
+     * Tributo que não incide no item sai como zero, para a linha não ficar em branco. Tributo calculado
+     * por outro método (por unidade, alíquota específica, monofásico) não tem base nem alíquota
+     * percentual: esses campos ficam em branco, e não com um zero que contradiz o valor.
+     */
+    private function tributo(?DOMElement $grupo, string $tag, bool $outroMetodo): ?string
     {
-        return $this->valor($no, $tag) ?? '0';
+        if ($outroMetodo) {
+            return null;
+        }
+
+        return $this->valor($grupo, $tag) ?? '0';
+    }
+
+    /** @param list<string> $tags */
+    private function temAlgum(?DOMElement $grupo, array $tags): bool
+    {
+        foreach ($tags as $tag) {
+            if ($this->primeiro($grupo, $tag) !== null) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function informacoesComplementares(DOMElement $nota): string

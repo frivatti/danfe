@@ -69,3 +69,16 @@ it('recusa o que não é NF-e modelo 55', function (string $xml) {
     'texto qualquer' => ['não é xml'],
     'NFC-e' => [str_replace('<mod>55</mod>', '<mod>65</mod>', file_get_contents(__DIR__.'/fixtures/nfe_reforma.xml'))],
 ])->throws(InvalidArgumentException::class);
+
+it('deixa em branco a base e a alíquota do IPI calculado por unidade, sem zero ao lado do valor', function () {
+    $xml = str_replace(
+        '<vBC>300.00</vBC><pIPI>5.0000</pIPI>',
+        '<qUnid>10.0000</qUnid><vUnid>1.5000</vUnid>',
+        xmlDeExemplo(),
+    );
+    $item = (new LeitorXml)->ler($xml)['itens'][1];
+
+    expect($item['bases'][3])->toBe(['IPI', ''])
+        ->and($item['aliquotas'][1][1])->toBe(['IPI', ''])
+        ->and($item['valores'][1][1])->toBe(['IPI', '15,00']);
+});

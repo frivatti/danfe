@@ -37,6 +37,9 @@ final class Leiaute
 
     private const CABECALHO_ITENS = 5.0;
 
+    /** Acima disso o texto das informações complementares continua na folha seguinte. */
+    private const MAXIMO_LINHAS_DADOS = 20;
+
     public function __construct(private readonly Medidor $medidor) {}
 
     /**
@@ -60,6 +63,7 @@ final class Leiaute
             $limiteDosItens - $inicioPrimeira,
             $limiteDosItens - $inicioSeguintes,
         );
+        $distribuicao = array_pad($distribuicao, count($dadosAdicionais['trechos']), []);
         $total = count($distribuicao);
 
         $folhas = [];
@@ -79,7 +83,7 @@ final class Leiaute
             }
 
             $this->completarGrade($folha, $y, $limiteDosItens);
-            $this->posicionar($folha, $dadosAdicionais['elementos'], self::FUNDO - $dadosAdicionais['altura']);
+            $this->posicionar($folha, $this->dadosAdicionaisDaFolha($dadosAdicionais, $indice), self::FUNDO - $dadosAdicionais['altura']);
 
             if ($nota['homologacao']) {
                 $folha[] = ['tipo' => 'marca', 'texto' => 'SEM VALOR FISCAL'];
@@ -585,9 +589,11 @@ final class Leiaute
     }
 
     /**
-     * Altura e elementos (y relativo) do quadro de dados adicionais, que fica no pé da primeira folha.
+     * O quadro de dados adicionais vai no pé de todas as folhas, com altura limitada. Texto que cabe
+     * num quadro se repete em todas; texto maior continua de folha em folha, e as folhas depois do
+     * fim do texto mostram o quadro vazio.
      *
-     * @return array{altura: float, elementos: list<array<string, mixed>>}
+     * @return array{altura: float, trechos: list<list<array<string, mixed>>>, vazio: list<array<string, mixed>>}
      */
     private function dadosAdicionais(array $nota, ?string $qrCode): array
     {
@@ -601,19 +607,55 @@ final class Leiaute
         }
 
         $linhas = $this->medidor->quebrar($texto, $larguraInformacoes - 2 * self::RECUO, 6);
-        $alturaCorpo = max(27.0, 3.2 + count($linhas) * 2.5 + 1);
-        $altura = 5.0 + $alturaCorpo;
+        $trechos = array_chunk($linhas, self::MAXIMO_LINHAS_DADOS) ?: [[]];
+        $alturaCorpo = max(27.0, 3.2 + count($trechos[0]) * 2.5 + 1);
+        $quadro = fn (array $linhasDoTrecho, string $rotulo): array => $this->quadroDeDadosAdicionais(
+            $linhasDoTrecho, $rotulo, $larguraBloco, $larguraInformacoes, $alturaCorpo, $qrCode,
+        );
 
+        $elementos = [];
+
+        foreach ($trechos as $indice => $trecho) {
+            $elementos[] = $quadro($trecho, $indice === 0 ? 'INFORMAÇÕES COMPLEMENTARES' : 'INFORMAÇÕES COMPLEMENTARES (CONTINUAÇÃO)');
+        }
+
+        return [
+            'altura' => 5.0 + $alturaCorpo,
+            'trechos' => $elementos,
+            'vazio' => $quadro([], 'INFORMAÇÕES COMPLEMENTARES'),
+        ];
+    }
+
+    /**
+     * @param  array{altura: float, trechos: list<list<array<string, mixed>>>, vazio: list<array<string, mixed>>}  $dadosAdicionais
+     * @return list<array<string, mixed>>
+     */
+    private function dadosAdicionaisDaFolha(array $dadosAdicionais, int $indice): array
+    {
+        if (count($dadosAdicionais['trechos']) === 1) {
+            return $dadosAdicionais['trechos'][0];
+        }
+
+        return $dadosAdicionais['trechos'][$indice] ?? $dadosAdicionais['vazio'];
+    }
+
+    /**
+     * @param  list<string>  $linhas
+     * @return list<array<string, mixed>> com y relativo
+     */
+    private function quadroDeDadosAdicionais(array $linhas, string $rotulo, float $larguraBloco, float $larguraInformacoes, float $alturaCorpo, ?string $qrCode): array
+    {
         $elementos = [];
         $elementos[] = $this->retangulo(self::ESQUERDA, 0, $larguraBloco, 5.0, true);
         $elementos[] = $this->texto(self::ESQUERDA, 1.2, $larguraBloco, [[['DADOS ADICIONAIS', 'negrito']]], 7.5, 3);
         $elementos[] = $this->retangulo(self::ESQUERDA, 5.0, $larguraInformacoes, $alturaCorpo);
-        $elementos[] = $this->texto(self::ESQUERDA, 5.5, $larguraInformacoes, [[['INFORMAÇÕES COMPLEMENTARES', 'rotulo']]], 5, 2.2);
+        $elementos[] = $this->texto(self::ESQUERDA, 5.5, $larguraInformacoes, [[[$rotulo, 'rotulo']]], 5, 2.2);
         $elementos[] = $this->texto(self::ESQUERDA, 7.9, $larguraInformacoes, $this->linhas($linhas, ''), 6, 2.5);
         $elementos[] = $this->retangulo(self::ESQUERDA + $larguraInformacoes, 5.0, $larguraBloco - $larguraInformacoes, $alturaCorpo);
         $elementos[] = $this->texto(self::ESQUERDA + $larguraInformacoes, 5.5, $larguraBloco - $larguraInformacoes, [[['RESERVADO AO FISCO', 'rotulo']]], 5, 2.2);
 
         if ($qrCode !== null) {
+            $larguraQr = 40.0;
             $xQr = self::ESQUERDA + self::LARGURA - $larguraQr;
             $lado = min($larguraQr - 8, $alturaCorpo - 4);
             $elementos[] = $this->retangulo($xQr, 0, $larguraQr, 5.0, true);
@@ -622,7 +664,7 @@ final class Leiaute
             $elementos[] = ['tipo' => 'imagem', 'x' => $xQr + ($larguraQr - $lado) / 2, 'y' => 5.0 + ($alturaCorpo - $lado) / 2, 'w' => $lado, 'h' => $lado, 'src' => $qrCode];
         }
 
-        return ['altura' => $altura, 'elementos' => $elementos];
+        return $elementos;
     }
 
     /**

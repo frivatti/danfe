@@ -53,3 +53,26 @@ it('marca a nota de homologação como sem valor fiscal', function () {
     expect(array_column($folha, 'tipo'))->toContain('marca')
         ->and(textoDaFolha($folha))->toContain('SEM VALOR FISCAL');
 });
+
+it('continua nas folhas seguintes as informações complementares longas, sem cobrir os itens', function () {
+    $texto = trim(str_repeat('Observação longa do emitente para conferir a continuação do texto. ', 120));
+    $xml = str_replace(
+        '<infCpl>Documento de exemplo, com valores inventados, para testar o leiaute da Reforma Tributaria (IBS/CBS/IS).</infCpl>',
+        '<infCpl>'.$texto.' FIM DO TEXTO</infCpl>',
+        xmlDeExemplo(),
+    );
+    $folhas = leiaute()->folhas((new LeitorXml)->ler($xml), imagensVazias());
+
+    expect(count($folhas))->toBeGreaterThan(1)
+        ->and(textoDaFolha($folhas[0]))->not->toContain('FIM DO TEXTO')
+        ->and(textoDaFolha($folhas[1]))->toContain('INFORMAÇÕES COMPLEMENTARES (CONTINUAÇÃO)')
+        ->and(textoDaFolha(end($folhas)))->toContain('FIM DO TEXTO');
+
+    foreach ($folhas as $folha) {
+        foreach ($folha as $elemento) {
+            if (isset($elemento['h'])) {
+                expect($elemento['y'] + $elemento['h'])->toBeLessThanOrEqual(291.0 + 0.001);
+            }
+        }
+    }
+});
