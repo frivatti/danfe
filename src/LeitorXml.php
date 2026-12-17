@@ -1,0 +1,384 @@
+<?php
+
+namespace Frivatti\Danfe;
+
+use DOMDocument;
+use DOMElement;
+use InvalidArgumentException;
+
+/**
+ * Lê o XML da NF-e (modelo 55) e devolve, já formatado, o que o DANFE imprime.
+ * Campo que o XML não traz volta vazio, conforme o item 4.4 da NT 2026.010.
+ */
+final class LeitorXml
+{
+    private const REGIMES = [
+        '1' => '1 - SIMPLES NACIONAL',
+        '2' => '2 - SIMPLES NACIONAL - EXCESSO DE SUBLIMITE DE RECEITA BRUTA',
+        '3' => '3 - REGIME NORMAL',
+        '4' => '4 - SIMPLES NACIONAL - MICROEMPREENDEDOR INDIVIDUAL',
+    ];
+
+    private const MODALIDADES_FRETE = [
+        '0' => '0 - Remetente',
+        '1' => '1 - Destinatário',
+        '2' => '2 - Terceiros',
+        '3' => '3 - Próprio Remetente',
+        '4' => '4 - Próprio Destinatário',
+        '9' => '9 - Sem Frete',
+    ];
+
+    /**
+     * @return array<string, mixed>
+     *
+     * @throws InvalidArgumentException quando o XML não é de uma NF-e modelo 55
+     */
+    public function ler(string $xml): array
+    {
+        $documento = new DOMDocument;
+        $errosInternos = libxml_use_internal_errors(true);
+        $carregou = $xml !== '' && $documento->loadXML($xml);
+        libxml_clear_errors();
+        libxml_use_internal_errors($errosInternos);
+
+        if (! $carregou) {
+            throw new InvalidArgumentException('O conteúdo não é um XML válido.');
+        }
+
+        $nota = $this->primeiro($documento, 'infNFe');
+        $identificacao = $this->primeiro($nota, 'ide');
+
+        if ($nota === null || $this->valor($identificacao, 'mod') !== '55') {
+            throw new InvalidArgumentException('O XML não é de uma NF-e modelo 55.');
+        }
+
+        $emitente = $this->primeiro($nota, 'emit');
+        $protocolo = $this->primeiro($documento, 'infProt');
+        $chave = $this->valor($protocolo, 'chNFe') ?: substr($nota->getAttribute('Id'), 3);
+
+        return [
+            'chave' => $chave,
+            'chaveFormatada' => Formata::chave($chave),
+            'numero' => Formata::numeroNota($this->valor($identificacao, 'nNF')),
+            'serie' => Formata::serie($this->valor($identificacao, 'serie')),
+            'tipoOperacao' => $this->valor($identificacao, 'tpNF') ?? '',
+            'naturezaOperacao' => $this->valor($identificacao, 'natOp') ?? '',
+            'homologacao' => $this->valor($identificacao, 'tpAmb') === '2',
+            'protocolo' => $this->protocolo($protocolo),
+            'emitente' => $this->emitente($emitente),
+            'destinatario' => $this->destinatario($this->primeiro($nota, 'dest'), $identificacao),
+            'duplicatas' => $this->duplicatas($nota),
+            'totais' => $this->totais($nota),
+            'issqn' => $this->issqn($nota, $emitente),
+            'transporte' => $this->transporte($this->primeiro($nota, 'transp')),
+            'itens' => $this->itens($nota),
+            'informacoesComplementares' => $this->informacoesComplementares($nota),
+            'qrCode' => $this->valor($this->primeiro($documento, 'infNFeSupl'), 'qrCode'),
+        ];
+    }
+
+    private function protocolo(?DOMElement $protocolo): string
+    {
+        $numero = $this->valor($protocolo, 'nProt');
+
+        if ($numero === null) {
+            return '';
+        }
+
+        $recebimento = $this->valor($protocolo, 'dhRecbto');
+
+        return $numero.' – '.Formata::data($recebimento).' '.Formata::hora($recebimento);
+    }
+
+    /** @return array<string, string> */
+    private function emitente(?DOMElement $emitente): array
+    {
+        $endereco = $this->primeiro($emitente, 'enderEmit');
+        $logradouro = implode(', ', array_filter([
+            $this->valor($endereco, 'xLgr'),
+            $this->valor($endereco, 'nro'),
+            $this->valor($endereco, 'xCpl'),
+        ]));
+
+        return [
+            'nome' => $this->valor($emitente, 'xNome') ?? '',
+            'logradouro' => implode(' – ', array_filter([$logradouro, $this->valor($endereco, 'xBairro')])),
+            'municipio' => implode(' – ', array_filter([
+                implode('/', array_filter([$this->valor($endereco, 'xMun'), $this->valor($endereco, 'UF')])),
+                $this->valor($endereco, 'CEP') ? 'CEP '.Formata::cep($this->valor($endereco, 'CEP')) : null,
+            ])),
+            'telefone' => $this->valor($endereco, 'fone') ? 'Fone: '.Formata::telefone($this->valor($endereco, 'fone')) : '',
+            'inscricaoEstadual' => $this->valor($emitente, 'IE') ?? '',
+            'inscricaoEstadualSubstituto' => $this->valor($emitente, 'IEST') ?? '',
+            'inscricaoMunicipal' => $this->valor($emitente, 'IM') ?? '',
+            'documento' => Formata::documento($this->valor($emitente, 'CNPJ') ?? $this->valor($emitente, 'CPF')),
+            'regimeTributario' => self::REGIMES[$this->valor($emitente, 'CRT') ?? ''] ?? '',
+        ];
+    }
+
+    /** @return array<string, string> */
+    private function destinatario(?DOMElement $destinatario, ?DOMElement $identificacao): array
+    {
+        $endereco = $this->primeiro($destinatario, 'enderDest');
+        $saida = $this->valor($identificacao, 'dhSaiEnt');
+
+        return [
+            'nome' => $this->valor($destinatario, 'xNome') ?? '',
+            'documento' => Formata::documento(
+                $this->valor($destinatario, 'CNPJ') ?? $this->valor($destinatario, 'CPF') ?? $this->valor($destinatario, 'idEstrangeiro')
+            ),
+            'endereco' => implode(', ', array_filter([
+                $this->valor($endereco, 'xLgr'),
+                $this->valor($endereco, 'nro'),
+                $this->valor($endereco, 'xCpl'),
+            ])),
+            'bairro' => $this->valor($endereco, 'xBairro') ?? '',
+            'cep' => Formata::cep($this->valor($endereco, 'CEP')),
+            'municipio' => $this->valor($endereco, 'xMun') ?? '',
+            'telefone' => Formata::telefone($this->valor($endereco, 'fone')),
+            'uf' => $this->valor($endereco, 'UF') ?? '',
+            'inscricaoEstadual' => $this->valor($destinatario, 'IE') ?? '',
+            'dataEmissao' => Formata::data($this->valor($identificacao, 'dhEmi')),
+            'dataSaida' => Formata::data($saida),
+            'horaSaida' => Formata::hora($saida),
+        ];
+    }
+
+    /** @return list<array{numero: string, vencimento: string, valor: string}> */
+    private function duplicatas(DOMElement $nota): array
+    {
+        $duplicatas = [];
+        $cobranca = $this->primeiro($nota, 'cobr');
+
+        foreach ($cobranca?->getElementsByTagName('dup') ?? [] as $duplicata) {
+            $duplicatas[] = [
+                'numero' => $this->valor($duplicata, 'nDup') ?? '',
+                'vencimento' => Formata::data($this->valor($duplicata, 'dVenc')),
+                'valor' => Formata::numero($this->valor($duplicata, 'vDup')),
+            ];
+        }
+
+        return $duplicatas;
+    }
+
+    /** @return array<string, mixed> */
+    private function totais(DOMElement $nota): array
+    {
+        $icms = $this->primeiro($nota, 'ICMSTot');
+        $ibsCbs = $this->primeiro($nota, 'IBSCBSTot');
+        $monofasia = $this->primeiro($ibsCbs, 'gMono');
+
+        return [
+            'produtos' => Formata::numero($this->valor($icms, 'vProd')),
+            'frete' => Formata::numero($this->valor($icms, 'vFrete')),
+            'seguro' => Formata::numero($this->valor($icms, 'vSeg')),
+            'desconto' => Formata::numero($this->valor($icms, 'vDesc')),
+            'outrasDespesas' => Formata::numero($this->valor($icms, 'vOutro')),
+            'nota' => Formata::numero($this->valor($icms, 'vNF')),
+            'baseIcms' => Formata::numero($this->valor($icms, 'vBC')),
+            'icms' => Formata::numero($this->valor($icms, 'vICMS')),
+            'baseIcmsSt' => Formata::numero($this->valor($icms, 'vBCST')),
+            'icmsSt' => Formata::numero($this->valor($icms, 'vST')),
+            'ipi' => Formata::numero($this->valor($icms, 'vIPI')),
+            'fcp' => $this->linhaOpcional($icms, [
+                ['VALOR DO FCP', 'vFCP'],
+                ['VALOR DO FCP RETIDO POR ST', 'vFCPST'],
+                ['VALOR DO DIFAL NA UF DE DESTINO', 'vICMSUFDest'],
+                ['VALOR DO FCP NA UF DE DESTINO', 'vFCPUFDest'],
+            ]),
+            'icmsMonofasico' => $this->linhaOpcional($icms, [
+                ['BC DO ICMS MONOFÁSICO', 'qBCMono'],
+                ['VALOR DO ICMS MONOFÁSICO', 'vICMSMono'],
+                ['BC DO ICMS MONOFÁSICO POR RETENÇÃO', 'qBCMonoReten'],
+                ['VALOR DO ICMS MONOFÁSICO POR RETENÇÃO', 'vICMSMonoReten'],
+            ]),
+            'cbs' => Formata::numero($this->valor($this->primeiro($ibsCbs, 'gCBS'), 'vCBS')),
+            'ibsUf' => Formata::numero($this->valor($this->primeiro($ibsCbs, 'gIBSUF'), 'vIBSUF')),
+            'ibsMunicipio' => Formata::numero($this->valor($this->primeiro($ibsCbs, 'gIBSMun'), 'vIBSMun')),
+            'impostoSeletivo' => Formata::numero($this->valor($this->primeiro($nota, 'ISTot'), 'vIS')),
+            'ibsCbsMonofasico' => $monofasia === null ? null : [
+                ['VALOR DO IBS MONOFÁSICO', Formata::numero($this->valor($monofasia, 'vIBSMono'))],
+                ['VALOR DA CBS MONOFÁSICA', Formata::numero($this->valor($monofasia, 'vCBSMono'))],
+                ['VALOR DO IBS MONOFÁSICO POR RETENÇÃO', Formata::numero($this->valor($monofasia, 'vIBSMonoReten'))],
+                ['VALOR DA CBS MONOFÁSICA POR RETENÇÃO', Formata::numero($this->valor($monofasia, 'vCBSMonoReten'))],
+            ],
+        ];
+    }
+
+    /**
+     * A linha só aparece quando algum dos campos tem valor: o emissor grava esses totais
+     * zerados mesmo sem a operação, então zero conta como ausente.
+     *
+     * @param  list<array{0: string, 1: string}>  $campos
+     * @return list<array{0: string, 1: string}>|null
+     */
+    private function linhaOpcional(?DOMElement $grupo, array $campos): ?array
+    {
+        $linha = [];
+        $temValor = false;
+
+        foreach ($campos as [$rotulo, $tag]) {
+            $valor = $this->valor($grupo, $tag);
+            $temValor = $temValor || (float) $valor > 0;
+            $linha[] = [$rotulo, Formata::numero($valor)];
+        }
+
+        return $temValor ? $linha : null;
+    }
+
+    /** @return array<string, string>|null */
+    private function issqn(DOMElement $nota, ?DOMElement $emitente): ?array
+    {
+        $issqn = $this->primeiro($nota, 'ISSQNtot');
+
+        if ($issqn === null) {
+            return null;
+        }
+
+        return [
+            'inscricaoMunicipal' => $this->valor($emitente, 'IM') ?? '',
+            'servicos' => Formata::numero($this->valor($issqn, 'vServ')),
+            'base' => Formata::numero($this->valor($issqn, 'vBC')),
+            'issqn' => Formata::numero($this->valor($issqn, 'vISS')),
+        ];
+    }
+
+    /** @return array<string, string> */
+    private function transporte(?DOMElement $transporte): array
+    {
+        $transportadora = $this->primeiro($transporte, 'transporta');
+        $veiculo = $this->primeiro($transporte, 'veicTransp');
+        $volumes = $transporte?->getElementsByTagName('vol');
+        $primeiroVolume = $volumes?->item(0);
+        $quantidade = $pesoBruto = $pesoLiquido = null;
+
+        foreach ($volumes ?? [] as $volume) {
+            $quantidade = $this->soma($quantidade, $this->valor($volume, 'qVol'));
+            $pesoBruto = $this->soma($pesoBruto, $this->valor($volume, 'pesoB'));
+            $pesoLiquido = $this->soma($pesoLiquido, $this->valor($volume, 'pesoL'));
+        }
+
+        return [
+            'nome' => $this->valor($transportadora, 'xNome') ?? '',
+            'modalidadeFrete' => self::MODALIDADES_FRETE[$this->valor($transporte, 'modFrete') ?? ''] ?? '',
+            'codigoAntt' => $this->valor($veiculo, 'RNTC') ?? '',
+            'placa' => $this->valor($veiculo, 'placa') ?? '',
+            'ufVeiculo' => $this->valor($veiculo, 'UF') ?? '',
+            'documento' => Formata::documento($this->valor($transportadora, 'CNPJ') ?? $this->valor($transportadora, 'CPF')),
+            'endereco' => $this->valor($transportadora, 'xEnder') ?? '',
+            'municipio' => $this->valor($transportadora, 'xMun') ?? '',
+            'uf' => $this->valor($transportadora, 'UF') ?? '',
+            'inscricaoEstadual' => $this->valor($transportadora, 'IE') ?? '',
+            'quantidade' => Formata::numeroFlexivel($quantidade, 0, 0),
+            'especie' => $this->valor($primeiroVolume, 'esp') ?? '',
+            'marca' => $this->valor($primeiroVolume, 'marca') ?? '',
+            'numeracao' => $this->valor($primeiroVolume, 'nVol') ?? '',
+            'pesoBruto' => $pesoBruto === null ? '' : Formata::numero($pesoBruto, 3).' kg',
+            'pesoLiquido' => $pesoLiquido === null ? '' : Formata::numero($pesoLiquido, 3).' kg',
+        ];
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function itens(DOMElement $nota): array
+    {
+        $itens = [];
+
+        foreach ($nota->getElementsByTagName('det') as $item) {
+            $produto = $this->primeiro($item, 'prod');
+            $imposto = $this->primeiro($item, 'imposto');
+            $icms = $this->primeiroFilho($this->primeiro($imposto, 'ICMS'));
+            $ipi = $this->primeiro($imposto, 'IPITrib');
+            $impostoSeletivo = $this->primeiro($imposto, 'IS');
+            $ibsCbs = $this->primeiro($this->primeiro($imposto, 'IBSCBS'), 'gIBSCBS');
+            $ibsUf = $this->primeiro($ibsCbs, 'gIBSUF');
+            $ibsMunicipio = $this->primeiro($ibsCbs, 'gIBSMun');
+            $cbs = $this->primeiro($ibsCbs, 'gCBS');
+
+            $itens[] = [
+                'descricao' => implode(' - ', array_filter([$this->valor($produto, 'cProd'), $this->valor($produto, 'xProd')])),
+                'informacoesAdicionais' => $this->valor($item, 'infAdProd') ?? '',
+                'ncm' => $this->valor($produto, 'NCM') ?? '',
+                'classificacaoTributaria' => $this->valor($this->primeiro($imposto, 'IBSCBS'), 'cClassTrib') ?? '',
+                'cst' => ($this->valor($icms, 'orig') ?? '').($this->valor($icms, 'CST') ?? $this->valor($icms, 'CSOSN') ?? ''),
+                'cfop' => $this->valor($produto, 'CFOP') ?? '',
+                'quantidade' => Formata::numeroFlexivel($this->valor($produto, 'qCom'), 2, 4),
+                'unidade' => $this->valor($produto, 'uCom') ?? '',
+                'valorUnitario' => Formata::numeroFlexivel($this->valor($produto, 'vUnCom'), 2, 4),
+                'valorTotal' => Formata::numero($this->valor($produto, 'vProd')),
+                'bases' => [
+                    ['ICMS', Formata::numero($this->valor($icms, 'vBC'))],
+                    ['IBS / CBS', Formata::numero($this->valor($ibsCbs, 'vBC'))],
+                    ['IS', Formata::numero($this->valor($impostoSeletivo, 'vBCIS'))],
+                    ['IPI', Formata::numero($this->valor($ipi, 'vBC'))],
+                ],
+                'aliquotas' => [
+                    [['ICMS', Formata::percentual($this->valor($icms, 'pICMS'))], ['CBS', $this->aliquota($cbs, 'pCBS')]],
+                    [['IBS UF', $this->aliquota($ibsUf, 'pIBSUF')], ['IPI', Formata::percentual($this->valor($ipi, 'pIPI'))]],
+                    [['IBS MUN', $this->aliquota($ibsMunicipio, 'pIBSMun')], ['IS', Formata::percentual($this->valor($impostoSeletivo, 'pIS'))]],
+                ],
+                'valores' => [
+                    [['ICMS', Formata::numero($this->valor($icms, 'vICMS'))], ['CBS', Formata::numero($this->valor($cbs, 'vCBS'))]],
+                    [['IBS UF', Formata::numero($this->valor($ibsUf, 'vIBSUF'))], ['IPI', Formata::numero($this->valor($ipi, 'vIPI'))]],
+                    [['IBS MUN', Formata::numero($this->valor($ibsMunicipio, 'vIBSMun'))], ['IS', Formata::numero($this->valor($impostoSeletivo, 'vIS'))]],
+                ],
+            ];
+        }
+
+        return $itens;
+    }
+
+    /** Com gRed (redução ou compra governamental), o DANFE imprime a alíquota efetiva (NT 2026.010, item 4.3). */
+    private function aliquota(?DOMElement $grupo, string $tagVigente): string
+    {
+        $reducao = $this->primeiro($grupo, 'gRed');
+
+        return Formata::percentual($reducao === null
+            ? $this->valor($grupo, $tagVigente)
+            : $this->valor($reducao, 'pAliqEfet'));
+    }
+
+    private function informacoesComplementares(DOMElement $nota): string
+    {
+        $adicionais = $this->primeiro($nota, 'infAdic');
+
+        return implode(' ', array_filter([
+            $this->valor($adicionais, 'infAdFisco'),
+            $this->valor($adicionais, 'infCpl'),
+        ]));
+    }
+
+    private function soma(?string $acumulado, ?string $valor): ?string
+    {
+        if ($valor === null) {
+            return $acumulado;
+        }
+
+        return (string) ((float) $acumulado + (float) $valor);
+    }
+
+    private function primeiro(DOMDocument|DOMElement|null $no, string $tag): ?DOMElement
+    {
+        $elemento = $no?->getElementsByTagName($tag)->item(0);
+
+        return $elemento instanceof DOMElement ? $elemento : null;
+    }
+
+    /** O grupo ICMS tem um único filho (ICMS00, ICMS20, ICMSSN101...), que guarda os campos. */
+    private function primeiroFilho(?DOMElement $no): ?DOMElement
+    {
+        foreach ($no?->childNodes ?? [] as $filho) {
+            if ($filho instanceof DOMElement) {
+                return $filho;
+            }
+        }
+
+        return null;
+    }
+
+    private function valor(DOMDocument|DOMElement|null $no, string $tag): ?string
+    {
+        $valor = $this->primeiro($no, $tag)?->nodeValue;
+
+        return $valor === null ? null : trim($valor);
+    }
+}

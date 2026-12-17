@@ -1,0 +1,54 @@
+<?php
+
+use Frivatti\Danfe\Danfe;
+use Frivatti\Danfe\LeitorXml;
+
+it('gera o PDF', function () {
+    expect((new Danfe(xmlDeExemplo()))->render())->toStartWith('%PDF-');
+});
+
+it('cabe numa folha só a nota com poucos itens', function () {
+    $folhas = leiaute()->folhas((new LeitorXml)->ler(xmlDeExemplo()), imagensVazias());
+
+    expect($folhas)->toHaveCount(1)
+        ->and(textoDaFolha($folhas[0]))->toContain('FOLHA 1/1')
+        ->and(textoDaFolha($folhas[0]))->toContain('DADOS ADICIONAIS');
+});
+
+it('distribui muitos itens em várias folhas, sem perder nenhum', function () {
+    $folhas = leiaute()->folhas((new LeitorXml)->ler(xmlComItens(60)), imagensVazias());
+    $total = count($folhas);
+    $itensImpressos = 0;
+
+    foreach ($folhas as $indice => $folha) {
+        $texto = textoDaFolha($folha);
+        $itensImpressos += substr_count($texto, '4520 - CARNE RESFRIADA');
+
+        expect($texto)->toContain('FOLHA '.($indice + 1).'/'.$total);
+    }
+
+    expect($total)->toBeGreaterThan(1)
+        ->and($itensImpressos)->toBe(60)
+        ->and(textoDaFolha($folhas[0]))->toContain('DESTINATÁRIO / REMETENTE')
+        ->and(textoDaFolha($folhas[1]))->not->toContain('DESTINATÁRIO / REMETENTE');
+});
+
+it('não passa do pé da folha', function () {
+    $folhas = leiaute()->folhas((new LeitorXml)->ler(xmlComItens(60)), imagensVazias());
+
+    foreach ($folhas as $folha) {
+        foreach ($folha as $elemento) {
+            if (isset($elemento['h'])) {
+                expect($elemento['y'] + $elemento['h'])->toBeLessThanOrEqual(291.0 + 0.001);
+            }
+        }
+    }
+});
+
+it('marca a nota de homologação como sem valor fiscal', function () {
+    $xml = str_replace('<tpAmb>1</tpAmb><finNFe>', '<tpAmb>2</tpAmb><finNFe>', xmlDeExemplo());
+    $folha = leiaute()->folhas((new LeitorXml)->ler($xml), imagensVazias())[0];
+
+    expect(array_column($folha, 'tipo'))->toContain('marca')
+        ->and(textoDaFolha($folha))->toContain('SEM VALOR FISCAL');
+});

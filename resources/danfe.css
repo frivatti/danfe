@@ -1,0 +1,100 @@
+@page { margin: 0; }
+
+body {
+    margin: 0;
+    font-family: helvetica, sans-serif;
+    color: #000;
+}
+
+.folha {
+    position: relative;
+    width: 210mm;
+    height: 296mm;
+    overflow: hidden;
+}
+
+.folha + .folha { page-break-before: always; }
+
+.retangulo,
+.caixa,
+.texto,
+.imagem,
+.corte {
+    position: absolute;
+}
+
+.retangulo { border: 0.2mm solid #000; }
+
+.retangulo.fundo { background-color: #ececec; }
+
+.caixa {
+    border: 0.2mm solid #000;
+    padding: 0 0.8mm;
+    overflow: hidden;
+}
+
+.caixa .rotulo {
+    font-size: 5.5pt;
+    line-height: 2.5mm;
+    color: #555;
+    white-space: nowrap;
+    text-align: left;
+}
+
+.caixa .valor {
+    font-size: 7pt;
+    line-height: 3mm;
+    white-space: nowrap;
+}
+
+.caixa.cabecalho .valor {
+    font-size: 8pt;
+    line-height: 4mm;
+    padding-top: 0.4mm;
+}
+
+.caixa.destaque .rotulo { line-height: 3mm; }
+
+.caixa.destaque .valor {
+    font-size: 8.5pt;
+    line-height: 4.4mm;
+    font-weight: bold;
+}
+
+.texto { overflow: hidden; }
+
+.linha {
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.negrito { font-weight: bold; }
+
+.rotulo,
+.pontos { color: #555; }
+
+.texto.item .rotulo,
+.texto.item .pontos { color: #555; }
+
+.link {
+    color: #1a4fa0;
+    text-decoration: underline;
+}
+
+.corte {
+    left: 7.5mm;
+    width: 195mm;
+    border-top: 0.2mm dashed #555;
+}
+
+.marca {
+    position: absolute;
+    top: 130mm;
+    left: 15mm;
+    width: 180mm;
+    font-size: 48pt;
+    font-weight: bold;
+    color: #d0d0d0;
+    text-align: center;
+    transform: rotate(-35deg);
+}
